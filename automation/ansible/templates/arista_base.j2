@@ -1,0 +1,84 @@
+! --- Global Routing Model ---
+service routing protocols model multi-agent
+!
+! --- Base Hostname & Routing ---
+hostname {{ inventory_hostname }}
+!
+ipv6 unicast-routing
+ip routing
+!
+{% if vtep_ip %}
+! --- Overlay VLAN ---
+vlan {{ tenant_vlan }}
+   name TENANT_A
+!
+{% endif %}
+! --- Loopback for Router ID ---
+interface Loopback0
+   ip address {{ primary_ip4 }}/32
+!
+{% if vtep_ip %}
+! --- VTEP Loopback ---
+interface Loopback1
+   ip address {{ vtep_ip }}
+!
+! --- VXLAN Interface ---
+interface Vxlan1
+   vxlan source-interface Loopback1
+   vxlan udp-port 4789
+   vxlan vlan {{ tenant_vlan }} vni {{ tenant_vni }}
+!
+{% endif %}
+! --- Underlay Interfaces (BGP Unnumbered) ---
+{% for i in range(1, 7) %}
+interface Ethernet{{ i }}
+   no switchport
+   ipv6 enable
+{% endfor %}
+!
+! --- BGP Configuration ---
+router bgp {{ bgp_asn }}
+   router-id {{ primary_ip4 | ansible.utils.ipaddr('address') }}
+   maximum-paths 4 ecmp 4
+   
+   ! Define the Unnumbered Peer Group
+   neighbor UNDERLAY peer group
+   neighbor UNDERLAY bfd
+   neighbor UNDERLAY send-community
+   neighbor UNDERLAY maximum-routes 12000
+   
+   ! --- DYNAMIC CABLE MATRIX ---
+{% for intf in interfaces %}
+{% if intf.name.startswith('Ethernet') %}
+{% set peer = intf.link_peers[0] | default(intf.connected_endpoints[0] | default(none)) %}
+{% if peer %}
+{% set neighbor_name = peer.device.name %}
+{% set neighbor_asn = hostvars[neighbor_name]['bgp_asn'] %}
+   neighbor interface {{ intf.name }} peer-group UNDERLAY remote-as {{ neighbor_asn }}
+{% endif %}
+{% endif %}
+{% endfor %}
+   
+   ! Activate IPv4 over IPv6 Next-Hops
+   address-family ipv4
+      neighbor UNDERLAY activate
+      neighbor UNDERLAY next-hop address-family ipv6 originate
+      ! Advertise our Loopback0 into the Underlay
+      network {{ primary_ip4 }}/32
+      {% if vtep_ip %}
+      ! Advertise VTEP Loopback1 into the Underlay so Spines can route to it
+      network {{ vtep_ip }}
+      {% endif %}
+   !
+   ! Activate EVPN Address Family
+   address-family evpn
+      neighbor UNDERLAY activate
+   !
+   {% if vtep_ip %}
+   ! EVPN VLAN Configuration
+   vlan {{ tenant_vlan }}
+      rd {{ primary_ip4 | ansible.utils.ipaddr('address') }}:{{ tenant_vni }}
+      route-target both {{ tenant_vni }}:{{ tenant_vni }}
+      redistribute learned
+   {% endif %}
+!

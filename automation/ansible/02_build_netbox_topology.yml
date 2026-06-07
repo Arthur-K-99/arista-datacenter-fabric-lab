@@ -1,0 +1,115 @@
+---
+- name: "Phase 2.2: Populate NetBox Topology (Devices, Interfaces, Cables)"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    api_url: "{{ lookup('ansible.builtin.env', 'NETBOX_API_URL') | default('http://localhost:8000', true) }}"
+    api_token: "{{ lookup('ansible.builtin.env', 'NETBOX_API_TOKEN') }}"
+    
+    fabric_nodes:
+      - { name: "spine1", role: "spine", ip: "172.100.100.11/24" }
+      - { name: "spine2", role: "spine", ip: "172.100.100.12/24" }
+      - { name: "leaf1", role: "leaf", ip: "172.100.100.21/24" }
+      - { name: "leaf2", role: "leaf", ip: "172.100.100.22/24" }
+      - { name: "leaf3", role: "leaf", ip: "172.100.100.23/24" }
+      - { name: "leaf4", role: "leaf", ip: "172.100.100.24/24" }
+      - { name: "border1", role: "border", ip: "172.100.100.31/24" }
+      - { name: "border2", role: "border", ip: "172.100.100.32/24" }
+
+    fabric_cables:
+      # Spine 1 Uplinks
+      - { a_dev: "spine1", a_int: "Ethernet1", b_dev: "leaf1", b_int: "Ethernet1" }
+      - { a_dev: "spine1", a_int: "Ethernet2", b_dev: "leaf2", b_int: "Ethernet1" }
+      - { a_dev: "spine1", a_int: "Ethernet3", b_dev: "leaf3", b_int: "Ethernet1" }
+      - { a_dev: "spine1", a_int: "Ethernet4", b_dev: "leaf4", b_int: "Ethernet1" }
+      - { a_dev: "spine1", a_int: "Ethernet5", b_dev: "border1", b_int: "Ethernet1" }
+      - { a_dev: "spine1", a_int: "Ethernet6", b_dev: "border2", b_int: "Ethernet1" }
+      # Spine 2 Uplinks
+      - { a_dev: "spine2", a_int: "Ethernet1", b_dev: "leaf1", b_int: "Ethernet2" }
+      - { a_dev: "spine2", a_int: "Ethernet2", b_dev: "leaf2", b_int: "Ethernet2" }
+      - { a_dev: "spine2", a_int: "Ethernet3", b_dev: "leaf3", b_int: "Ethernet2" }
+      - { a_dev: "spine2", a_int: "Ethernet4", b_dev: "leaf4", b_int: "Ethernet2" }
+      - { a_dev: "spine2", a_int: "Ethernet5", b_dev: "border1", b_int: "Ethernet2" }
+      - { a_dev: "spine2", a_int: "Ethernet6", b_dev: "border2", b_int: "Ethernet2" }
+      # MLAG / EVPN Multihoming Peer Links
+      - { a_dev: "leaf1", a_int: "Ethernet3", b_dev: "leaf2", b_int: "Ethernet3" }
+      - { a_dev: "leaf1", a_int: "Ethernet4", b_dev: "leaf2", b_int: "Ethernet4" }
+      - { a_dev: "leaf3", a_int: "Ethernet3", b_dev: "leaf4", b_int: "Ethernet3" }
+      - { a_dev: "leaf3", a_int: "Ethernet4", b_dev: "leaf4", b_int: "Ethernet4" }
+      - { a_dev: "border1", a_int: "Ethernet3", b_dev: "border2", b_int: "Ethernet3" }
+      - { a_dev: "border1", a_int: "Ethernet4", b_dev: "border2", b_int: "Ethernet4" }
+
+  tasks:
+    - name: "Require a NetBox API token"
+      ansible.builtin.assert:
+        that: api_token | length > 0
+        fail_msg: "Set NETBOX_API_TOKEN before running this playbook."
+
+    - name: "1. Create Devices"
+      netbox.netbox.netbox_device:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          name: "{{ item.name }}"
+          site: "NYC-DC1"
+          device_type: "cEOS"
+          device_role: "{{ item.role }}"
+          status: "active"
+        state: present
+      loop: "{{ fabric_nodes }}"
+
+    - name: "2. Create Management Interfaces"
+      netbox.netbox.netbox_device_interface:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          device: "{{ item.name }}"
+          name: "Management0"
+          type: "1000base-t"
+          mgmt_only: true
+        state: present
+      loop: "{{ fabric_nodes }}"
+
+    - name: "3. Assign IP Addresses to Management Interfaces"
+      netbox.netbox.netbox_ip_address:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          address: "{{ item.ip }}"
+          status: "active"
+          assigned_object:
+            device: "{{ item.name }}"
+            name: "Management0"
+        state: present
+      loop: "{{ fabric_nodes }}"
+
+    - name: "4. Create Data Interfaces (Ethernet1 - Ethernet6)"
+      netbox.netbox.netbox_device_interface:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          device: "{{ item[0].name }}"
+          name: "Ethernet{{ item[1] }}"
+          type: "10gbase-x-sfpp"
+        state: present
+      # This nested loop attaches interfaces 1-6 to all 8 switches
+      loop: "{{ fabric_nodes | product(range(1, 7)) | list }}"
+
+    - name: "5. Connect Fabric Cables"
+      netbox.netbox.netbox_cable:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          termination_a_type: "dcim.interface"
+          termination_a:
+            device: "{{ item.a_dev }}"
+            name: "{{ item.a_int }}"
+          termination_b_type: "dcim.interface"
+          termination_b:
+            device: "{{ item.b_dev }}"
+            name: "{{ item.b_int }}"
+          status: "connected"
+        state: present
+      loop: "{{ fabric_cables }}"

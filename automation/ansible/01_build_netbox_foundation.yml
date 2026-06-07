@@ -1,0 +1,62 @@
+---
+- name: "Phase 2.1: Populate NetBox Foundation"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    api_url: "{{ lookup('ansible.builtin.env', 'NETBOX_API_URL') | default('http://localhost:8000', true) }}"
+    api_token: "{{ lookup('ansible.builtin.env', 'NETBOX_API_TOKEN') }}"
+
+  tasks:
+    - name: "Require a NetBox API token"
+      ansible.builtin.assert:
+        that: api_token | length > 0
+        fail_msg: "Set NETBOX_API_TOKEN before running this playbook."
+
+    - name: "Create Data Center Site"
+      netbox.netbox.netbox_site:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          name: "NYC-DC1"
+          slug: "nyc-dc1"
+          status: "active"
+          time_zone: "America/New_York"
+        state: present
+
+    - name: "Create Manufacturer"
+      netbox.netbox.netbox_manufacturer:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          name: "Arista"
+          slug: "arista"
+        state: present
+
+    - name: "Create Device Roles"
+      netbox.netbox.netbox_device_role:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          color: "{{ item.color }}"
+          vm_role: false
+        state: present
+      loop:
+        - { name: "Spine", slug: "spine", color: "ffeb3b" } # Yellow
+        - { name: "Leaf", slug: "leaf", color: "8bc34a" }   # Green
+        - { name: "Border", slug: "border", color: "ff9800" } # Orange
+
+    - name: "Create Device Type (cEOS)"
+      netbox.netbox.netbox_device_type:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          manufacturer: "Arista"
+          model: "cEOS"
+          slug: "ceos"
+          u_height: 1
+          is_full_depth: true
+        state: present

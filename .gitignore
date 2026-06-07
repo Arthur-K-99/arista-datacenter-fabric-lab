@@ -1,0 +1,36 @@
+# Local credentials and environment files
+.env
+netbox.env
+
+# Python environments and caches
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Containerlab-generated switch state, credentials, and editor annotations
+containerlab/clab-*/
+containerlab/*.annotations.json
+*.clab.yml.bak
+
+# Mutable service data
+gitea/data/
+netbox/
+
+# Ansible-generated output
+*.retry
+ansible.log
+automation/ansible/configs/*.cfg
+!automation/ansible/configs/.gitkeep
+
+# Logs and operating-system files
+*.log
+*.log.gz
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db

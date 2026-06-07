@@ -1,0 +1,27 @@
+---
+plugin: netbox.netbox.nb_inventory
+api_endpoint: "{{ lookup('ansible.builtin.env', 'NETBOX_API_URL') | default('http://localhost:8000', true) }}"
+token: "{{ lookup('ansible.builtin.env', 'NETBOX_API_TOKEN') }}"
+validate_certs: false
+
+# We only want to pull active devices from our specific site
+query_filters:
+  - site: "nyc-dc1"
+  - status: "active"
+
+# This tells Ansible to group the devices by their NetBox roles (Spine, Leaf, Border)
+compose:
+  ansible_network_os: "'arista.eos.eos'"
+  ansible_host: "'clab-dc-fabric-' + name"
+  bgp_asn: local_context_data.bgp_asn
+  vtep_ip: local_context_data.vtep_ip | default('')
+  tenant_vlan: local_context_data.tenant_vlan | default('')
+  tenant_vni: local_context_data.tenant_vni | default('')
+
+keyed_groups:
+  - prefix: ""
+    separator: ""
+    key: role.slug
+
+# Pulls physical cable connections
+interfaces: true

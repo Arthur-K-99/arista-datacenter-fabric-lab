@@ -1,0 +1,55 @@
+services:
+  # --- Local Git Repository ---
+  gitea:
+    image: gitea/gitea:latest
+    container_name: gitea
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+    restart: always
+    ports:
+      - "3000:3000"
+      - "2224:22"
+    volumes:
+      - ./gitea/data:/data
+
+  # --- NetBox Database ---
+  postgres:
+    image: postgres:15-alpine
+    container_name: netbox-postgres
+    env_file: ./netbox.env
+    volumes:
+      - ./netbox/pgdata:/var/lib/postgresql/data
+
+  # --- NetBox Redis ---
+  redis:
+    image: redis:7-alpine
+    container_name: netbox-redis
+    command:
+      - sh
+      - -c # this is to ensure redis uses the default configuration
+      - redis-server --appendonly yes --requirepass $$REDIS_PASSWORD
+    env_file: ./netbox.env
+
+  # --- NetBox Core ---
+  netbox:
+    image: netboxcommunity/netbox:latest
+    container_name: netbox
+    ports:
+      - "8000:8080"
+    depends_on:
+      - postgres
+      - redis
+    env_file: ./netbox.env
+    volumes:
+      - ./netbox/media:/opt/netbox/netbox/media
+      - ./netbox/reports:/opt/netbox/netbox/reports
+      - ./netbox/scripts:/opt/netbox/netbox/scripts
+
+networks:
+  default:
+    name: fabric_mgmt_net
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.100.100.0/24

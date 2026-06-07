@@ -1,0 +1,81 @@
+---
+- name: "Phase 3/4: Build Unified Infrastructure Data in NetBox"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    api_url: "{{ lookup('ansible.builtin.env', 'NETBOX_API_URL') | default('http://localhost:8000', true) }}"
+    api_token: "{{ lookup('ansible.builtin.env', 'NETBOX_API_TOKEN') }}"
+    
+    # ONE unified data model for the entire lab
+    node_data:
+      - { name: "spine1", ip: "10.0.0.11/32", asn: 65000 }
+      - { name: "spine2", ip: "10.0.0.12/32", asn: 65000 }
+      - { name: "leaf1", ip: "10.0.0.21/32", asn: 65001, vtep: "10.1.1.21/32" }
+      - { name: "leaf2", ip: "10.0.0.22/32", asn: 65001, vtep: "10.1.1.22/32" }
+      - { name: "leaf3", ip: "10.0.0.23/32", asn: 65002, vtep: "10.1.1.23/32" }
+      - { name: "leaf4", ip: "10.0.0.24/32", asn: 65002, vtep: "10.1.1.24/32" }
+      - { name: "border1", ip: "10.0.0.31/32", asn: 65003, vtep: "10.1.1.31/32" }
+      - { name: "border2", ip: "10.0.0.32/32", asn: 65003, vtep: "10.1.1.32/32" }
+
+  tasks:
+    - name: "Require a NetBox API token"
+      ansible.builtin.assert:
+        that: api_token | length > 0
+        fail_msg: "Set NETBOX_API_TOKEN before running this playbook."
+
+    - name: "1. Create Loopback0 (Router IDs)"
+      netbox.netbox.netbox_device_interface:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data: { device: "{{ item.name }}", name: "Loopback0", type: "virtual" }
+        state: present
+      loop: "{{ node_data }}"
+
+    - name: "2. Assign IPs to Loopback0"
+      netbox.netbox.netbox_ip_address:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          address: "{{ item.ip }}"
+          status: "active"
+          assigned_object: { device: "{{ item.name }}", name: "Loopback0" }
+        state: present
+      loop: "{{ node_data }}"
+
+    - name: "3. Create Loopback1 (VTEPs) for Leafs/Borders"
+      netbox.netbox.netbox_device_interface:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data: { device: "{{ item.name }}", name: "Loopback1", type: "virtual" }
+        state: present
+      loop: "{{ node_data }}"
+      when: item.vtep is defined
+
+    - name: "4. Assign IPs to Loopback1"
+      netbox.netbox.netbox_ip_address:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          address: "{{ item.vtep }}"
+          status: "active"
+          assigned_object: { device: "{{ item.name }}", name: "Loopback1" }
+        state: present
+      loop: "{{ node_data }}"
+      when: item.vtep is defined
+
+    - name: "5. Push Unified Device Data (Primary IP & Context Blob)"
+      netbox.netbox.netbox_device:
+        netbox_url: "{{ api_url }}"
+        netbox_token: "{{ api_token }}"
+        data:
+          name: "{{ item.name }}"
+          primary_ip4: "{{ item.ip }}"
+          local_context_data:
+            bgp_asn: "{{ item.asn }}"
+            vtep_ip: "{{ item.vtep | default(omit) }}"
+            tenant_vlan: "{{ 100 if item.vtep is defined else omit }}"
+            tenant_vni: "{{ 10100 if item.vtep is defined else omit }}"
+        state: present
+      loop: "{{ node_data }}"

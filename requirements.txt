@@ -1,0 +1,2 @@
+ansible-core==2.19.9
+pynetbox==7.6.1
